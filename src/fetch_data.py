@@ -1,17 +1,28 @@
-import yfinance as yf
-from datetime import datetime
+"""Yahoo Finance'ten günlük fiyat verisi indirir."""
 
-def fetch_crypto_data(ticker='BTC-USD', start_date='2021-01-01', end_date=None):
-    if end_date is None:
-        end_date = datetime.today().strftime('%Y-%m-%d')
+from pathlib import Path
 
-    df = yf.download(ticker, start=start_date, end=end_date)
+import pandas as pd
 
-    # ✅ Date sütunu index olarak yazılır, ama CSV'ye sütun olarak da eklenir
-    df.reset_index(inplace=True)
 
-    # ✅ Gereksiz satır başlıkları olmadan kayıt
-    df.to_csv(f'data/{ticker}.csv', index=True)  # index=True olmadan tarih kaybolur!
+def fetch_crypto_data(ticker, start, end, path):
+    import yfinance as yf
 
-    print(f"✅ {ticker} verisi 'data/{ticker}.csv' dosyasına kaydedildi.")
+    # end günü hariçtir: henüz kapanmamış bugünün mumu alınmaz.
+    df = yf.download(ticker, start=start, end=end, progress=False, auto_adjust=True)
+    if df is None or df.empty:
+        raise RuntimeError(f"{ticker} için veri indirilemedi.")
+    if isinstance(df.columns, pd.MultiIndex):
+        df.columns = df.columns.get_level_values(0)
+    Path(path).parent.mkdir(parents=True, exist_ok=True)
+    df.to_csv(path, index_label="Date")
+
+
+def load_prices(path):
+    """CSV'yi tarihe göre sıralı okur; bozuk satır varsa sessizce atmaz, hata verir."""
+    df = pd.read_csv(path, parse_dates=["Date"]).set_index("Date").sort_index()
+    if df.index.has_duplicates:
+        raise ValueError("Aynı tarih birden fazla kez geçiyor.")
+    if df[["Close", "Volume"]].isna().any().any() or (df["Close"] <= 0).any():
+        raise ValueError("Eksik veya geçersiz fiyat/hacim var.")
     return df

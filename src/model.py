@@ -1,31 +1,34 @@
-# src/model.py
+"""Doğrusal regresyon ve saf tahminle karşılaştırma."""
 
-import pandas as pd
+import numpy as np
 from sklearn.linear_model import LinearRegression
-from sklearn.model_selection import train_test_split
-from sklearn.metrics import mean_squared_error
+from sklearn.pipeline import make_pipeline
+from sklearn.preprocessing import StandardScaler
 
-def train_price_model(csv_path):
-    df = pd.read_csv(csv_path)
+from src.preprocess import FEATURES
 
-    # 🎯 Sadece sayısal değerleri kullan
-    X = df[['Volume']].copy()
-    y = df['Close'].copy()
 
-    # 🧹 Hatalı satırları sil (string olabilir)
-    X = X[pd.to_numeric(X['Volume'], errors='coerce').notnull()]
-    y = y[X.index]
+def time_split(df, test_ratio=0.2):
+    """Geçmişle eğit, gelecekte sına. Karıştırma yapılmaz; yoksa model geleceği görür."""
+    cut = int(len(df) * (1 - test_ratio))
+    return df.iloc[:cut], df.iloc[cut:]
 
-    X = X.astype(float)
-    y = y.astype(float)
 
-    # Model eğitimi
-    X_train, X_test, y_train, y_test = train_test_split(X, y, test_size=0.2, random_state=42)
-    model = LinearRegression()
-    model.fit(X_train, y_train)
+def evaluate(df, test_ratio=0.2):
+    train, test = time_split(df, test_ratio)
+    model = make_pipeline(StandardScaler(), LinearRegression())
+    model.fit(train[FEATURES], train["target"])
+    predicted = model.predict(test[FEATURES])
 
-    y_pred = model.predict(X_test)
-    mse = mean_squared_error(y_test, y_pred)
-
-    print("\n🧠 Model Eğitimi Tamamlandı")
-    print(f"📉 Ortalama Karesel Hata (MSE): {mse:.2f}")
+    actual = test["close"] * (1 + test["target"])
+    up_share = float((test["target"] > 0).mean())
+    return {
+        "test_period": (test.index[0], test.index[-1]),
+        "test_days": len(test),
+        "mae_model": float(np.abs(actual - test["close"] * (1 + predicted)).mean()),
+        # Saf tahmin: "yarın = bugün"
+        "mae_naive": float(np.abs(actual - test["close"]).mean()),
+        "direction_model": float(((predicted > 0) == (test["target"] > 0)).mean()),
+        # Yön için kıyas: testte hep en sık görülen yönü söylemek
+        "direction_majority": max(up_share, 1 - up_share),
+    }

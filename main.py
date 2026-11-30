@@ -1,22 +1,45 @@
-from src.fetch_data import fetch_crypto_data
-from src.preprocess import analyze_crypto_data
-from src.model import train_price_model
-from src.visualize import plot_price_data, plot_returns_histogram
-from live_price import get_live_btc_price
+import argparse
+import sys
+from datetime import datetime, timezone
+from pathlib import Path
 
-# 1) Canlı fiyat
-live_price = get_live_btc_price()
-print(f"\n⚡ Canlı BTC/USD Fiyatı: {live_price:.2f} USD")
+from src.fetch_data import fetch_crypto_data, load_prices
+from src.live_price import get_live_btc_price
+from src.model import evaluate
+from src.preprocess import make_features
+from src.visualize import plot_price, plot_returns_histogram
 
-# 2) Veriyi indir
-fetch_crypto_data('BTC-USD', start_date='2021-01-01')
+ROOT = Path(__file__).resolve().parent
 
-# 3) Analiz yap
-analyze_crypto_data('BTC-USD')
 
-# 4) Model eğit
-train_price_model('data/BTC-USD.csv')
+def main():
+    sys.stdout.reconfigure(encoding="utf-8")
+    parser = argparse.ArgumentParser(description="Bitcoin fiyat analizi ve tahmin denemesi")
+    parser.add_argument("--start", default="2021-01-01")
+    parser.add_argument("--end", default=datetime.now(timezone.utc).date().isoformat(), help="bu gün hariç")
+    parser.add_argument("--offline", action="store_true", help="daha önce indirilen veriyi kullan")
+    args = parser.parse_args()
 
-# 5) Grafik çizimi
-plot_price_data('data/BTC-USD.csv')
-plot_returns_histogram('data/BTC-USD.csv')
+    csv_path = ROOT / "data" / "BTC-USD.csv"
+    if not args.offline:
+        live = get_live_btc_price()
+        print(f"Canlı BTC/USDT: {live:,.2f}" if live is not None else "Canlı fiyat alınamadı.")
+        fetch_crypto_data("BTC-USD", args.start, args.end, csv_path)
+    if not csv_path.exists():
+        parser.error("Yerel veri yok; önce --offline olmadan çalıştırın.")
+
+    prices = load_prices(csv_path)
+    r = evaluate(make_features(prices))
+    print(f"Veri: {prices.index[0]:%Y-%m-%d} – {prices.index[-1]:%Y-%m-%d} ({len(prices)} gün)")
+    print(f"Test: {r['test_period'][0]:%Y-%m-%d} – {r['test_period'][1]:%Y-%m-%d} ({r['test_days']} gün)")
+    print(f"Ortalama hata: model {r['mae_model']:,.2f} USD | yarın = bugün {r['mae_naive']:,.2f} USD")
+    print(f"Yön isabeti:   model %{r['direction_model'] * 100:.1f} | en sık yön %{r['direction_majority'] * 100:.1f}")
+
+    charts = ROOT / "charts"
+    charts.mkdir(exist_ok=True)
+    plot_price(prices, charts / "price_chart.png")
+    plot_returns_histogram(prices, charts / "returns_histogram.png")
+
+
+if __name__ == "__main__":
+    main()
